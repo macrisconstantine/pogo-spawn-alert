@@ -19,6 +19,19 @@ button); tap it to open Google Maps, or use the **Directions** button.
 
 To change your location later, edit the two secrets (works from the GitHub mobile site).
 
+### Optional: use your site login
+
+Logged in, searches return 10 results instead of 5 and coordinate reveals count against
+your account rather than GitHub's shared servers (which often hit the guest reveal limit).
+
+1. On a computer, open pogocoordinates.com while logged in.
+2. Open DevTools (F12) → **Console**, run `localStorage.getItem("jwt")`, and copy the value
+   without the quotes.
+3. Add it as a repo secret named `POGO_JWT`.
+
+The token acts as your login, so keep it in the secret only. When it expires you get one
+"site login expired" alert and the script keeps running as a guest until you update it.
+
 ## Rules (`config.json`)
 
 | field | meaning |
@@ -41,7 +54,8 @@ scripts to stay within what one person would do by hand.
 
 ## Limits
 
-- Guest searches return at most 5 results per rule, so keep rules specific.
+- Guest searches return at most 5 results per rule (10 logged in), so keep rules specific.
+- Alert titles show the despawn clock time in `defaults.timezone` (America/Chicago).
 - Coordinate reveals use the site's free-tier reveal limit, so keep rules picky. Broad rules
   that match constantly will burn through reveals.
 - GitHub pauses scheduled workflows in public repos after 60 days with no commits.

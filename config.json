@@ -1,6 +1,7 @@
 {
   "defaults": {
     "radius_km": 2,
+    "timezone": "America/Chicago",
     "min_minutes_left": 5,
     "reveal_coords": true,
     "max_reveals_per_day": 20

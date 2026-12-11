@@ -14,6 +14,7 @@ Usage:
   python spawn_alert.py            check once and notify
   python spawn_alert.py --dry-run  check once and print, no notifications
 """
+import hashlib
 import json
 import os
 import re
@@ -95,23 +96,60 @@ def build_query(rule, defaults, species, lat, lng):
     }
 
 
+class Auth:
+    """Optional site login: the JWT the site keeps in localStorage['jwt'].
+    If it's rejected (expired), drop it and carry on as a guest."""
+    token = os.environ.get("POGO_JWT", "").strip() or None
+    original = token
+    expired = False
+
+
+def api_post(url, body, timeout):
+    for attempt in (0, 1):
+        headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT}
+        if Auth.token:
+            headers["Authorization"] = f"Bearer {Auth.token}"
+        req = urllib.request.Request(url, data=json.dumps(body).encode(),
+                                     headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 401 and Auth.token and attempt == 0:
+                print("site login rejected (expired?); continuing as guest", file=sys.stderr)
+                Auth.token, Auth.expired = None, True
+                continue
+            raise
+
+
 def search(query):
-    req = urllib.request.Request(
-        API_URL,
-        data=json.dumps(query).encode(),
-        headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+    return api_post(API_URL, query, 30)
+
+
+def despawn_time(spawn):
+    try:
+        return datetime.fromisoformat(spawn["despawn_at"].replace("Z", "+00:00"))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
 
 
 def minutes_left(spawn, now):
+    t = despawn_time(spawn)
+    return None if t is None else (t - now).total_seconds() / 60
+
+
+def get_tz(name):
     try:
-        t = datetime.fromisoformat(spawn["despawn_at"].replace("Z", "+00:00"))
-    except (KeyError, TypeError, ValueError):
-        return None
-    return (t - now).total_seconds() / 60
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(name)
+    except Exception:  # missing tzdata (some Windows installs) or bad name
+        print(f"timezone {name!r} unavailable, using UTC", file=sys.stderr)
+        return timezone.utc
+
+
+def clock(t, tz):
+    s = t.astimezone(tz).strftime("%I:%M %p")
+    return s[1:] if s.startswith("0") else s
 
 
 class RateLimited(Exception):
@@ -120,15 +158,8 @@ class RateLimited(Exception):
 
 def reveal(code):
     """Same call as the site's 'Get coords' button. Counts against the free reveal limit."""
-    req = urllib.request.Request(
-        REVEAL_URL,
-        data=json.dumps({"code": code}).encode(),
-        headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            d = json.load(r)
+        d = api_post(REVEAL_URL, {"code": code}, 20)
     except urllib.error.HTTPError as e:
         if e.code in (402, 403, 429):
             raise RateLimited(f"HTTP {e.code}") from e
@@ -200,6 +231,7 @@ def main():
 
     species = load_species()
     min_left = defaults.get("min_minutes_left", 5)
+    tz = get_tz(os.environ.get("SPAWN_TZ") or defaults.get("timezone", "UTC"))
     seen_path = Path(os.environ.get("SEEN_FILE", HERE / "state" / "seen.json"))
     now = datetime.now(timezone.utc)
     state = load_state(seen_path)
@@ -220,6 +252,10 @@ def main():
         except (urllib.error.URLError, TimeoutError, ValueError) as e:
             print(f"[{name}] search failed: {e}", file=sys.stderr)
             continue
+        if Auth.token and data.get("tier") == "non_logged_in":
+            # The site quietly treats a stale token as a guest instead of rejecting it.
+            print("site login not accepted (expired?); continuing as guest", file=sys.stderr)
+            Auth.token, Auth.expired = None, True
         results = data.get("results", [])
         print(f"[{name}] {len(results)} result(s), tier={data.get('tier')} cap={data.get('cap')}")
         for s in results:
@@ -230,6 +266,14 @@ def main():
             iv = s.get("iv_percent")
             iv_txt = f"{iv:g}%" if isinstance(iv, (int, float)) else "?"
             title = f"{s.get('pokemon_name', '?')} {iv_txt} ({s.get('raw_iv', '?')})"
+            gone = despawn_time(s)
+            if gone is not None:
+                title += f" · until {clock(gone, tz)}"
+                timer_line = f"Despawns {clock(gone, tz)} ({int(left)} min left at alert time)"
+                if s.get("despawn_verified") is False:
+                    timer_line += ", estimated"
+            else:
+                timer_line = "Despawn time unknown"
 
             coords, coord_note = None, ""
             want = rule.get("reveal_coords", defaults.get("reveal_coords", True))
@@ -252,7 +296,7 @@ def main():
                 f"CP {s.get('cp')} · L{s.get('level'):g}" if s.get("level") else f"CP {s.get('cp')}",
                 f"{s.get('fast_move')} / {s.get('charge_move')}",
                 s.get("location") or "",
-                f"{int(left)} min left" if left is not None else "",
+                timer_line,
                 f"{coords[0]:.6f},{coords[1]:.6f} (tap for map)" if coords else coord_note,
                 f"Rule: {name}",
             ]
@@ -269,9 +313,22 @@ def main():
             expires = now.timestamp() + (left or 60) * 60 + 300
             seen[eid] = expires
 
+    login_warned = state.get("login_warned", "")
+    if Auth.expired and not dry:
+        tag = hashlib.sha256(Auth.original.encode()).hexdigest()[:16]
+        if login_warned != tag:  # warn once per token, not every run
+            try:
+                notify(server, topic, "Spawn alert: site login expired",
+                       "Alerts keep working as a guest. To restore logged-in limits, copy a fresh "
+                       "token from pogocoordinates.com and update the POGO_JWT secret.", 3)
+                login_warned = tag
+            except (urllib.error.URLError, TimeoutError) as e:
+                print(f"  notify failed: {e}", file=sys.stderr)
+
     if not dry:
         seen_path.parent.mkdir(parents=True, exist_ok=True)
-        seen_path.write_text(json.dumps({"seen": seen, "reveals": reveals}))
+        seen_path.write_text(json.dumps({"seen": seen, "reveals": reveals,
+                                         "login_warned": login_warned}))
     print(f"done: {sent} notification(s) sent, {reveals['count']} reveal(s) used today")
 
 

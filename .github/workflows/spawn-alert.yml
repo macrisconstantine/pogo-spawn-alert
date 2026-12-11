@@ -31,4 +31,5 @@ jobs:
           SPAWN_LNG: ${{ secrets.SPAWN_LNG }}
           SPAWN_RADIUS_KM: ${{ vars.SPAWN_RADIUS_KM }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          POGO_JWT: ${{ secrets.POGO_JWT }}
         run: python3 spawn_alert.py
