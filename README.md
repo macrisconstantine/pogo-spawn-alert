@@ -33,6 +33,42 @@ your account rather than GitHub's shared servers (which often hit the guest reve
 The token acts as your login, so keep it in the secret only. When it expires you get one
 "site login expired" alert and the script keeps running as a guest until you update it.
 
+### Optional: follow your phone's location (iPhone)
+
+An iPhone Shortcuts automation sends your location to the repo variable `SPAWN_LOCATION`
+each time you open Pokémon GO. The script searches around it until it's more than
+`phone_location_max_age_hours` (3) old, then goes back to the home secrets.
+
+**1. Make a GitHub token that can only change that variable.**
+GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** →
+Generate new token. Repository access: **Only select repositories** → `pogo-spawn-alert`.
+Permissions → Repository permissions → **Variables: Read and write**. Generate and copy it.
+
+**2. Build the shortcut** (Shortcuts app → + → name it "Send spawn location"):
+
+1. **Get Current Location**
+2. **Get Details of Locations** → *Latitude* of *Current Location*
+3. **Get Details of Locations** → *Longitude* of *Current Location*
+   (tap the input and pick *Current Location* again)
+4. **Format Date** → *Current Date*, Date Format **ISO 8601**, turn on *Include ISO 8601 Time*
+5. **Text** → `Latitude,Longitude,Formatted Date` (insert the three variables with commas
+   between them, no spaces)
+6. **Get Contents of URL**
+   - URL: `https://api.github.com/repos/macrisconstantine/pogo-spawn-alert/actions/variables/SPAWN_LOCATION`
+   - Method: **PATCH**
+   - Headers: `Authorization` = `Bearer YOUR_TOKEN`, `Accept` = `application/vnd.github+json`
+   - Request Body: **JSON**, with Text fields `name` = `SPAWN_LOCATION` and `value` = the
+     *Text* variable from step 5
+
+Run it once by hand. It should finish without showing an error. Allow location access when
+it asks.
+
+**3. Run it automatically.** Shortcuts → Automation → + → **App** → choose Pokémon GO →
+**Is Opened** → **Run Immediately** → pick "Send spawn location".
+
+The token is stored in the shortcut, so don't share the shortcut. If it's ever exposed,
+delete it on GitHub; it can't do anything except change that one variable.
+
 ## Rules (`config.json`)
 
 | field | meaning |
