@@ -35,6 +35,7 @@ jobs:
           SPAWN_LAT: ${{ secrets.SPAWN_LAT }}
           SPAWN_LNG: ${{ secrets.SPAWN_LNG }}
           SPAWN_RADIUS_KM: ${{ vars.SPAWN_RADIUS_KM }}
+          SPAWN_LOCATION: ${{ vars.SPAWN_LOCATION }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           POGO_JWT: ${{ secrets.POGO_JWT }}
           SPAWN_TEST: ${{ inputs.test }}

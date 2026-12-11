@@ -40,6 +40,7 @@ The token acts as your login, so keep it in the secret only. When it expires you
 | `name` | shown in the notification |
 | `pokemon` | list of names or Pokédex numbers; empty = any |
 | `exclude` | names/numbers to skip |
+| `exclude_file` | a text file of names to skip, one per line (see below) |
 | `iv_min` / `iv_max` | IV percent |
 | `cp_min` / `cp_max`, `level_min` / `level_max` | optional |
 | `radius_km`, `lat`, `lng` | override the default location for this rule |
@@ -49,6 +50,13 @@ The token acts as your login, so keep it in the secret only. When it expires you
 
 `defaults.max_reveals_per_day` (20) caps how many coordinate reveals the script uses per day.
 Past the cap, or if the site starts rate-limiting, alerts still arrive without coordinates.
+
+### Caught list (`caught.txt`)
+
+The "Perfect IV nearby" rule skips every Pokémon listed in `caught.txt`, so you only hear
+about perfect-IV spawns you don't have yet. Add one name per line when you catch one.
+Alerts from that rule have a **Caught it** button that opens the file in GitHub's editor;
+add the name and commit. The next run picks it up.
 
 Keep it to 3 rules or fewer: each rule is one request per run, and the site's terms ask
 scripts to stay within what one person would do by hand.

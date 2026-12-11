@@ -1,0 +1,6 @@
+# Pokémon you already have at perfect IV.
+# The "Perfect IV nearby" rule won't alert you about these.
+# One per line: a name (e.g. Mr. Mime, Farfetch'd) or a Pokédex number.
+# Anything after a # is ignored. Misspelled names are ignored too, so if
+# you still get alerts for one, check the spelling.
+

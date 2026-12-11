@@ -4,13 +4,15 @@
     "timezone": "America/Chicago",
     "min_minutes_left": 5,
     "reveal_coords": true,
-    "max_reveals_per_day": 20
+    "max_reveals_per_day": 20,
+    "phone_location_max_age_hours": 3
   },
   "rules": [
     {
       "name": "Perfect IV nearby",
       "pokemon": [],
       "iv_min": 100,
+      "exclude_file": "caught.txt",
       "priority": 5
     },
     {

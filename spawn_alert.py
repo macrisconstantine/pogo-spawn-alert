@@ -5,7 +5,9 @@ once per rule, and pushes any new match to your ntfy topic.
 
 Config:
   config.json            rules (which Pokemon / IV / radius)
-  env SPAWN_LAT/LNG      your location (GitHub secrets in the cloud setup)
+  env SPAWN_LAT/LNG      home location (GitHub secrets in the cloud setup)
+  env SPAWN_LOCATION     optional "lat,lng[,timestamp]" sent from your phone; overrides
+                         home until it's older than defaults.phone_location_max_age_hours
   env SPAWN_RADIUS_KM    optional default radius override
   env NTFY_TOPIC         your private ntfy topic
   env NTFY_SERVER        optional, default https://ntfy.sh
@@ -20,6 +22,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -36,6 +39,8 @@ MAX_RULES = 3
 
 
 def norm(name):
+    name = name.replace("♀", "f").replace("♂", "m")
+    name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()  # Flabébé
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
@@ -44,17 +49,42 @@ def load_species():
     return {norm(k): v for k, v in raw.items()}
 
 
-def resolve_pokemon(names, species):
+def resolve_pokemon(names, species, strict=True):
     ids = []
     for n in names:
-        if isinstance(n, int) or str(n).isdigit():
+        if isinstance(n, int) or str(n).strip().isdigit():
             ids.append(int(n))
             continue
         pid = species.get(norm(str(n)))
         if pid is None:
-            sys.exit(f"config: unknown Pokemon name {n!r}")
+            if strict:
+                sys.exit(f"config: unknown Pokemon name {n!r}")
+            # A typo in a hand-edited list shouldn't stop every alert.
+            print(f"warning: unknown Pokemon name {n!r} in skip list, ignoring", file=sys.stderr)
+            continue
         ids.append(pid)
     return ids
+
+
+def read_name_list(filename):
+    """One Pokemon per line (name or Pokedex number); commas also work; # starts a comment."""
+    try:
+        text = (HERE / filename).read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        print(f"warning: {filename} not found, skipping nothing", file=sys.stderr)
+        return []
+    names = []
+    for line in text.splitlines():
+        line = line.split("#", 1)[0]
+        names += [p.strip() for p in line.split(",") if p.strip()]
+    return names
+
+
+def rule_excludes(rule, species):
+    ids = resolve_pokemon(rule.get("exclude", []), species)
+    if rule.get("exclude_file"):
+        ids += resolve_pokemon(read_name_list(rule["exclude_file"]), species, strict=False)
+    return sorted(set(ids))
 
 
 def build_query(rule, defaults, species, lat, lng):
@@ -90,7 +120,7 @@ def build_query(rule, defaults, species, lat, lng):
         "center_lat": rule.get("lat", lat),
         "center_lng": rule.get("lng", lng),
         "radius_km": radius,
-        "blacklist_pokemon_ids": resolve_pokemon(rule.get("exclude", []), species),
+        "blacklist_pokemon_ids": rule_excludes(rule, species),
         "blacklist_species_forms": [],
         "blacklist_forms": [],
     }
@@ -171,7 +201,17 @@ def maps_url(lat, lng):
     return f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
 
 
-def notify(server, topic, title, message, priority=4, coords=None):
+def edit_url(filename):
+    """GitHub's edit page for a repo file, when running in GitHub Actions."""
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    if not repo:
+        return None
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    branch = os.environ.get("GITHUB_REF_NAME", "main")
+    return f"{server}/{repo}/edit/{branch}/{filename}"
+
+
+def notify(server, topic, title, message, priority=4, coords=None, caught_url=None):
     payload = {
         "topic": topic,
         "title": title,
@@ -180,13 +220,16 @@ def notify(server, topic, title, message, priority=4, coords=None):
         "priority": priority,
         "click": maps_url(*coords) if coords else SEARCH_PAGE,
     }
+    actions = []  # ntfy shows up to 3 buttons
     if coords:
         lat, lng = coords
-        payload["actions"] = [
-            {"action": "view", "label": "Directions",
-             "url": f"https://www.google.com/maps/dir/?api=1&destination={lat},{lng}&travelmode=walking"},
-            {"action": "view", "label": "Open site", "url": SEARCH_PAGE},
-        ]
+        actions.append({"action": "view", "label": "Directions",
+                        "url": f"https://www.google.com/maps/dir/?api=1&destination={lat},{lng}&travelmode=walking"})
+        actions.append({"action": "view", "label": "Open site", "url": SEARCH_PAGE})
+    if caught_url:
+        actions.append({"action": "view", "label": "Caught it", "url": caught_url})
+    if actions:
+        payload["actions"] = actions
     req = urllib.request.Request(
         server.rstrip("/"),
         data=json.dumps(payload).encode("utf-8"),
@@ -195,6 +238,39 @@ def notify(server, topic, title, message, priority=4, coords=None):
     )
     with urllib.request.urlopen(req, timeout=15) as r:
         r.read()
+
+
+def phone_location(value, max_age_hours):
+    """Parse SPAWN_LOCATION: "lat,lng" or "lat,lng,timestamp" (Unix seconds or ISO 8601).
+    With a timestamp older than max_age_hours, return None so the home location is used."""
+    parts = [p.strip() for p in value.split(",")] if value.strip() else []
+    if len(parts) < 2:
+        return None
+    try:
+        lat, lng = float(parts[0]), float(parts[1])
+    except ValueError:
+        print("warning: SPAWN_LOCATION isn't 'lat,lng'; ignoring it", file=sys.stderr)
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        print("warning: SPAWN_LOCATION out of range; ignoring it", file=sys.stderr)
+        return None
+    if len(parts) >= 3 and parts[2]:
+        stamp = ",".join(parts[2:])
+        try:
+            when = datetime.fromtimestamp(float(stamp), timezone.utc)
+        except ValueError:
+            try:
+                when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=timezone.utc)
+            except ValueError:
+                print("warning: can't read SPAWN_LOCATION time; treating it as current", file=sys.stderr)
+                return lat, lng
+        age_h = (datetime.now(timezone.utc) - when).total_seconds() / 3600
+        if age_h > max_age_hours:
+            print(f"phone location is {age_h:.1f} h old; falling back to home")
+            return None
+    return lat, lng
 
 
 def load_state(path):
@@ -223,11 +299,21 @@ def main():
     if test:
         rules = [{"name": "TEST alert (manual run)", "pokemon": [], "radius_km": 5}]
 
+    lat = lng = None
     try:
         lat = float(os.environ["SPAWN_LAT"])
         lng = float(os.environ["SPAWN_LNG"])
     except (KeyError, ValueError):
-        sys.exit("Set SPAWN_LAT and SPAWN_LNG to your location")
+        pass
+    phone = phone_location(os.environ.get("SPAWN_LOCATION", ""),
+                           float(defaults.get("phone_location_max_age_hours", 3)))
+    if phone:
+        lat, lng = phone
+        print("using location sent from phone")
+    elif lat is not None:
+        print("using home location")
+    else:
+        sys.exit("Set SPAWN_LAT and SPAWN_LNG (home), or SPAWN_LOCATION from your phone")
 
     topic = os.environ.get("NTFY_TOPIC", "")
     server = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
@@ -310,7 +396,8 @@ def main():
                 print(f"  WOULD NOTIFY: {title} | {msg.replace(chr(10), ' | ')}")
             else:
                 try:
-                    notify(server, topic, title, msg, rule.get("priority", 4), coords)
+                    caught = edit_url(rule["exclude_file"]) if rule.get("exclude_file") else None
+                    notify(server, topic, title, msg, rule.get("priority", 4), coords, caught)
                     sent += 1
                     # Public logs: say whether coords were included, never what they are.
                     print(f"  alert sent, exact coords: {'yes' if coords else 'no'}")
