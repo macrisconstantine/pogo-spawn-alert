@@ -1,6 +1,6 @@
 {
   "defaults": {
-    "radius_km": 2,
+    "radius_km": 5,
     "timezone": "America/Chicago",
     "min_minutes_left": 5,
     "reveal_coords": true,
@@ -14,10 +14,10 @@
       "priority": 5
     },
     {
-      "enabled": false,
+      "enabled": true,
       "name": "Example: specific species, 90%+",
-      "pokemon": ["Dratini", "Gible", "Larvitar"],
-      "iv_min": 90,
+      "pokemon": ["Tympole", "Larvitar"],
+      "iv_min": 100,
       "radius_km": 3
     }
   ]
