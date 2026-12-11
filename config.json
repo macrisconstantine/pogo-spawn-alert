@@ -1,0 +1,21 @@
+{
+  "defaults": {
+    "radius_km": 2,
+    "min_minutes_left": 5
+  },
+  "rules": [
+    {
+      "name": "Perfect IV nearby",
+      "pokemon": [],
+      "iv_min": 100,
+      "priority": 5
+    },
+    {
+      "enabled": false,
+      "name": "Example: specific species, 90%+",
+      "pokemon": ["Dratini", "Gible", "Larvitar"],
+      "iv_min": 90,
+      "radius_km": 3
+    }
+  ]
+}
