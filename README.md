@@ -15,7 +15,8 @@ button); tap it to open Google Maps, or use the **Directions** button.
    - Secret `SPAWN_LNG`, e.g. `-73.9855`
    - Secret `NTFY_TOPIC`, your topic name
    - (optional) Variable `SPAWN_RADIUS_KM` to override the default radius
-3. **Actions** tab → **Spawn alert** → **Run workflow** to test it once.
+3. **Actions** tab → **Spawn alert** → **Run workflow** to run it once. Tick **test** to get
+   one sample alert for any spawn within 5 km, even if nothing matches your rules.
 
 To change your location later, edit the two secrets (works from the GitHub mobile site).
 

@@ -6,6 +6,11 @@ on:
     # so real gaps tend to land around 8-12 minutes.
     - cron: "*/8 * * * *"
   workflow_dispatch:
+    inputs:
+      test:
+        description: "Send one test alert for any spawn nearby"
+        type: boolean
+        default: false
 
 concurrency:
   group: spawn-alert
@@ -32,4 +37,5 @@ jobs:
           SPAWN_RADIUS_KM: ${{ vars.SPAWN_RADIUS_KM }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           POGO_JWT: ${{ secrets.POGO_JWT }}
+          SPAWN_TEST: ${{ inputs.test }}
         run: python3 spawn_alert.py

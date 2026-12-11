@@ -217,6 +217,11 @@ def main():
     rules = [r for r in cfg.get("rules", []) if r.get("enabled", True)]
     if len(rules) > MAX_RULES:
         sys.exit(f"config: {len(rules)} rules enabled; keep it to {MAX_RULES} or fewer")
+    # Test mode (manual run with "test" ticked): one alert for any spawn nearby,
+    # so you can check notifications and coordinates without waiting for a match.
+    test = os.environ.get("SPAWN_TEST", "").lower() in ("1", "true")
+    if test:
+        rules = [{"name": "TEST alert (manual run)", "pokemon": [], "radius_km": 5}]
 
     try:
         lat = float(os.environ["SPAWN_LAT"])
@@ -261,7 +266,7 @@ def main():
         for s in results:
             eid = str(s.get("encounter_id"))
             left = minutes_left(s, now)
-            if eid in seen or (left is not None and left < min_left):
+            if (eid in seen and not test) or (left is not None and left < min_left):
                 continue
             iv = s.get("iv_percent")
             iv_txt = f"{iv:g}%" if isinstance(iv, (int, float)) else "?"
@@ -307,11 +312,15 @@ def main():
                 try:
                     notify(server, topic, title, msg, rule.get("priority", 4), coords)
                     sent += 1
+                    # Public logs: say whether coords were included, never what they are.
+                    print(f"  alert sent, exact coords: {'yes' if coords else 'no'}")
                 except (urllib.error.URLError, TimeoutError) as e:
                     print(f"  notify failed: {e}", file=sys.stderr)
                     continue
             expires = now.timestamp() + (left or 60) * 60 + 300
             seen[eid] = expires
+            if test:
+                break
 
     login_warned = state.get("login_warned", "")
     if Auth.expired and not dry:
