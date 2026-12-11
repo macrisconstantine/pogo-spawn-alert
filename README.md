@@ -1,7 +1,9 @@
 # Spawn alert
 
-Every 5 minutes, GitHub Actions runs your saved search (the same one pogocoordinates.com's
+About every 8 minutes, GitHub Actions runs your saved search (the same one pogocoordinates.com's
 Search page runs, guest tier, no login) and pushes new matches to your phone with ntfy.
+Each alert includes the exact coordinates (revealed the same way as the site's **Get coords**
+button); tap it to open Google Maps, or use the **Directions** button.
 
 ## Setup
 
@@ -28,7 +30,11 @@ To change your location later, edit the two secrets (works from the GitHub mobil
 | `cp_min` / `cp_max`, `level_min` / `level_max` | optional |
 | `radius_km`, `lat`, `lng` | override the default location for this rule |
 | `priority` | ntfy priority 1–5 (5 = loudest) |
+| `reveal_coords` | `false` to skip the coordinate reveal for this rule |
 | `enabled` | `false` to switch a rule off |
+
+`defaults.max_reveals_per_day` (20) caps how many coordinate reveals the script uses per day.
+Past the cap, or if the site starts rate-limiting, alerts still arrive without coordinates.
 
 Keep it to 3 rules or fewer: each rule is one request per run, and the site's terms ask
 scripts to stay within what one person would do by hand.
@@ -36,12 +42,13 @@ scripts to stay within what one person would do by hand.
 ## Limits
 
 - Guest searches return at most 5 results per rule, so keep rules specific.
-- Exact coordinates aren't included. Tap the notification to open the site and use
-  **Get coords** (counts against the site's daily reveal limit).
+- Coordinate reveals use the site's free-tier reveal limit, so keep rules picky. Broad rules
+  that match constantly will burn through reveals.
 - GitHub pauses scheduled workflows in public repos after 60 days with no commits.
 
 ## Run locally
 
 ```powershell
-$env:SPAWN_LAT="40.7580"; $env:SPAWN_LNG="-73.9855"; python spawn_alert.py --dry-run
+$env:SPAWN_LAT="40.7580"; $env:SPAWN_LNG="-73.9855"; python spawn_alert.py --dry-run           # no reveals, no notifications
+python spawn_alert.py --dry-run --reveal  # also reveals coords (uses reveals)
 ```

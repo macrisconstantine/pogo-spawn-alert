@@ -2,8 +2,9 @@ name: Spawn alert
 
 on:
   schedule:
-    # Every 5 minutes. GitHub often runs scheduled jobs a few minutes late.
-    - cron: "*/5 * * * *"
+    # Every 8 minutes. GitHub often runs scheduled jobs a few minutes late,
+    # so real gaps tend to land around 8-12 minutes.
+    - cron: "*/8 * * * *"
   workflow_dispatch:
 
 concurrency:

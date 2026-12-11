@@ -26,6 +26,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 API_URL = "https://coordinates-api.pokemongopro.com/search"
+REVEAL_URL = "https://coordinates-api.pokemongopro.com/reveal"
 SEARCH_PAGE = "https://pogocoordinates.com/search"
 USER_AGENT = "personal-spawn-alert/1.0"
 # The site's terms ask that scripts stay within what one person would do by hand.
@@ -113,15 +114,48 @@ def minutes_left(spawn, now):
     return (t - now).total_seconds() / 60
 
 
-def notify(server, topic, title, message, priority=4):
+class RateLimited(Exception):
+    pass
+
+
+def reveal(code):
+    """Same call as the site's 'Get coords' button. Counts against the free reveal limit."""
+    req = urllib.request.Request(
+        REVEAL_URL,
+        data=json.dumps({"code": code}).encode(),
+        headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            d = json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code in (402, 403, 429):
+            raise RateLimited(f"HTTP {e.code}") from e
+        raise
+    return float(d["lat"]), float(d["lng"])
+
+
+def maps_url(lat, lng):
+    return f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
+
+
+def notify(server, topic, title, message, priority=4, coords=None):
     payload = {
         "topic": topic,
         "title": title,
         "message": message,
         "tags": ["round_pushpin"],
         "priority": priority,
-        "click": SEARCH_PAGE,
+        "click": maps_url(*coords) if coords else SEARCH_PAGE,
     }
+    if coords:
+        lat, lng = coords
+        payload["actions"] = [
+            {"action": "view", "label": "Directions",
+             "url": f"https://www.google.com/maps/dir/?api=1&destination={lat},{lng}&travelmode=walking"},
+            {"action": "view", "label": "Open site", "url": SEARCH_PAGE},
+        ]
     req = urllib.request.Request(
         server.rstrip("/"),
         data=json.dumps(payload).encode("utf-8"),
@@ -132,11 +166,15 @@ def notify(server, topic, title, message, priority=4):
         r.read()
 
 
-def load_seen(path):
+def load_state(path):
     try:
-        return json.loads(path.read_text())
+        st = json.loads(path.read_text())
     except (FileNotFoundError, ValueError):
-        return {}
+        st = {}
+    if "seen" not in st:  # older flat format: {encounter_id: expiry}
+        st = {"seen": st}
+    st.setdefault("reveals", {"day": "", "count": 0})
+    return st
 
 
 def main():
@@ -164,7 +202,13 @@ def main():
     min_left = defaults.get("min_minutes_left", 5)
     seen_path = Path(os.environ.get("SEEN_FILE", HERE / "state" / "seen.json"))
     now = datetime.now(timezone.utc)
-    seen = {k: v for k, v in load_seen(seen_path).items() if v > now.timestamp()}
+    state = load_state(seen_path)
+    seen = {k: v for k, v in state["seen"].items() if v > now.timestamp()}
+    today = now.strftime("%Y-%m-%d")
+    reveals = state["reveals"] if state["reveals"].get("day") == today else {"day": today, "count": 0}
+    max_reveals = int(defaults.get("max_reveals_per_day", 20))
+    # In --dry-run, only reveal when asked with --reveal, so testing doesn't use up reveals.
+    reveal_ok = (not dry) or "--reveal" in sys.argv
 
     sent = 0
     for i, rule in enumerate(rules):
@@ -186,11 +230,30 @@ def main():
             iv = s.get("iv_percent")
             iv_txt = f"{iv:g}%" if isinstance(iv, (int, float)) else "?"
             title = f"{s.get('pokemon_name', '?')} {iv_txt} ({s.get('raw_iv', '?')})"
+
+            coords, coord_note = None, ""
+            want = rule.get("reveal_coords", defaults.get("reveal_coords", True))
+            if want and reveal_ok and s.get("reveal_code"):
+                if reveals["count"] >= max_reveals:
+                    coord_note = "Daily reveal cap reached, tap to open site"
+                else:
+                    try:
+                        coords = reveal(s["reveal_code"])
+                        reveals["count"] += 1
+                    except RateLimited as e:
+                        print(f"  reveal rate-limited ({e}); skipping reveals this run", file=sys.stderr)
+                        reveal_ok = False
+                        coord_note = "Site reveal limit hit, tap to open site"
+                    except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as e:
+                        print(f"  reveal failed: {e}", file=sys.stderr)
+                        coord_note = "Couldn't get coords, tap to open site"
+
             lines = [
                 f"CP {s.get('cp')} · L{s.get('level'):g}" if s.get("level") else f"CP {s.get('cp')}",
                 f"{s.get('fast_move')} / {s.get('charge_move')}",
                 s.get("location") or "",
                 f"{int(left)} min left" if left is not None else "",
+                f"{coords[0]:.6f},{coords[1]:.6f} (tap for map)" if coords else coord_note,
                 f"Rule: {name}",
             ]
             msg = "\n".join(l for l in lines if l)
@@ -198,7 +261,7 @@ def main():
                 print(f"  WOULD NOTIFY: {title} | {msg.replace(chr(10), ' | ')}")
             else:
                 try:
-                    notify(server, topic, title, msg, rule.get("priority", 4))
+                    notify(server, topic, title, msg, rule.get("priority", 4), coords)
                     sent += 1
                 except (urllib.error.URLError, TimeoutError) as e:
                     print(f"  notify failed: {e}", file=sys.stderr)
@@ -208,8 +271,8 @@ def main():
 
     if not dry:
         seen_path.parent.mkdir(parents=True, exist_ok=True)
-        seen_path.write_text(json.dumps(seen))
-    print(f"done: {sent} notification(s) sent")
+        seen_path.write_text(json.dumps({"seen": seen, "reveals": reveals}))
+    print(f"done: {sent} notification(s) sent, {reveals['count']} reveal(s) used today")
 
 
 if __name__ == "__main__":
