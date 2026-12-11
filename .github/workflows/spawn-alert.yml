@@ -2,9 +2,10 @@ name: Spawn alert
 
 on:
   schedule:
-    # Every 8 minutes. GitHub often runs scheduled jobs a few minutes late,
-    # so real gaps tend to land around 8-12 minutes.
-    - cron: "*/8 * * * *"
+    # Every 8 minutes, starting at :03 to stay off the top of the hour,
+    # when GitHub's scheduler is busiest. GitHub often runs scheduled jobs
+    # a few minutes late, so real gaps tend to land around 8-12 minutes.
+    - cron: "3-59/8 * * * *"
   workflow_dispatch:
     inputs:
       test:
