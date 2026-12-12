@@ -2,10 +2,10 @@ name: Spawn alert
 
 on:
   schedule:
-    # Every 8 minutes, starting at :03 to stay off the top of the hour,
-    # when GitHub's scheduler is busiest. GitHub often runs scheduled jobs
-    # a few minutes late, so real gaps tend to land around 8-12 minutes.
-    - cron: "3-59/8 * * * *"
+    # The every-8-minutes timer is cron-job.org calling workflow_dispatch
+    # (see README). GitHub's own scheduler was unreliable, so this is only
+    # an hourly backup, kept off the busy top of the hour.
+    - cron: "23 * * * *"
   workflow_dispatch:
     inputs:
       test:

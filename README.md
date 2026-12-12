@@ -1,7 +1,7 @@
 # Spawn alert
 
 About every 8 minutes, GitHub Actions runs your saved search (the same one pogocoordinates.com's
-Search page runs, guest tier, no login) and pushes new matches to your phone with ntfy.
+Search page runs) and pushes new matches to your phone with ntfy.
 Each alert includes the exact coordinates (revealed the same way as the site's **Get coords**
 button); tap it to open Google Maps, or use the **Directions** button.
 
@@ -19,6 +19,37 @@ button); tap it to open Google Maps, or use the **Directions** button.
    one sample alert for any spawn within 5 km, even if nothing matches your rules.
 
 To change your location later, edit the two secrets (works from the GitHub mobile site).
+
+### Run every 8 minutes with cron-job.org
+
+GitHub's own scheduler is unreliable for new repos (here it didn't fire once in 3+ hours),
+so a free outside timer starts the workflow instead, the same as pressing **Run workflow**.
+GitHub's schedule stays on as an hourly backup.
+
+1. **Make a token that can only start runs.** GitHub → **Settings → Developer settings →
+   Personal access tokens → Fine-grained tokens → Generate new token**.
+   - Repository access: **Only select repositories** → `pogo-spawn-alert`
+   - Repository permissions: **Actions: Read and write** (nothing else)
+   - Copy the token.
+2. **Create the cron job.** Sign up at [cron-job.org](https://cron-job.org) (free), then
+   **Create cronjob**:
+   - **URL:** `https://api.github.com/repos/macrisconstantine/pogo-spawn-alert/actions/workflows/spawn-alert.yml/dispatches`
+   - **Schedule:** custom, every 8 minutes (anything from 7 to 10 is fine)
+   - **Advanced** tab:
+     - Request method: **POST**
+     - Headers:
+       - `Authorization`: `Bearer ` + your token
+       - `Accept`: `application/vnd.github+json`
+       - `X-GitHub-Api-Version`: `2022-11-28`
+       - `Content-Type`: `application/json`
+     - Request body: `{"ref":"main"}`
+   - Turn on the email notification for failed runs. That's how you'll hear if the token
+     expires.
+3. Use **Test run** in cron-job.org. A good response is **204 No Content**, and a new run
+   appears in the repo's **Actions** tab.
+
+When the token expires, cron-job.org starts getting 401 errors. Make a new token and
+paste it into the `Authorization` header.
 
 ### Optional: use your site login
 
@@ -103,7 +134,8 @@ scripts to stay within what one person would do by hand.
 - Alert titles show the despawn clock time in `defaults.timezone` (America/Chicago).
 - Coordinate reveals use the site's free-tier reveal limit, so keep rules picky. Broad rules
   that match constantly will burn through reveals.
-- GitHub pauses scheduled workflows in public repos after 60 days with no commits.
+- GitHub pauses its own (backup) schedule in public repos after 60 days with no commits.
+  Runs started by cron-job.org keep going.
 
 ## Run locally
 
